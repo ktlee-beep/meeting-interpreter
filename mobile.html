@@ -1,0 +1,473 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="apple-mobile-web-app-title" content="회의통역">
+    <meta name="theme-color" content="#0f172a">
+    <link rel="manifest" href="mobile-manifest.json">
+    <title>회의 통역기</title>
+    <style>
+        * { margin:0; padding:0; box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+
+        body {
+            font-family: 'Apple SD Gothic Neo','Noto Sans KR','Segoe UI',sans-serif;
+            background: #0f172a; color: #e2e8f0;
+            height: 100dvh; display: flex; flex-direction: column; overflow: hidden;
+        }
+
+        /* 상단 */
+        .topbar {
+            background: #1e293b; padding: 12px 16px;
+            display: flex; align-items: center; justify-content: space-between;
+            border-bottom: 1px solid #334155; flex-shrink: 0;
+        }
+        .topbar-title { font-size: 0.9rem; color: #64748b; font-weight: 500; }
+        .topbar-title span { color: #60a5fa; font-weight: 700; }
+        .status-pill {
+            display: flex; align-items: center; gap: 6px;
+            background: #0f172a; border: 1px solid #334155;
+            padding: 4px 10px; border-radius: 20px;
+            font-size: 0.75rem; color: #64748b; transition: all 0.3s;
+        }
+        .status-pill .dot { width:7px; height:7px; border-radius:50%; background:#334155; transition: background 0.3s; }
+        .status-pill.on { border-color:#22c55e; color:#22c55e; }
+        .status-pill.on .dot { background:#22c55e; animation: pulse 1.5s infinite; }
+        @keyframes pulse { 0%,100%{box-shadow:0 0 0 0 rgba(34,197,94,.5)} 50%{box-shadow:0 0 0 5px rgba(34,197,94,0)} }
+
+        /* 언어 탭 */
+        .lang-tabs { display:flex; background:#1e293b; border-bottom:1px solid #334155; flex-shrink:0; }
+        .lang-tab {
+            flex:1; padding:10px 4px; text-align:center;
+            font-size:0.82rem; font-weight:600; color:#475569;
+            cursor:pointer; border-bottom:3px solid transparent; transition:all 0.2s;
+        }
+        .lang-tab.active { color:#60a5fa; border-bottom-color:#60a5fa; background:#0f1f3a; }
+        .lang-tab .flag { font-size:1.1rem; display:block; margin-bottom:1px; }
+
+        /* 에러 */
+        .error-bar { display:none; background:#7f1d1d; color:#fca5a5; padding:10px 16px; font-size:0.84rem; text-align:center; flex-shrink:0; line-height:1.6; }
+        .error-bar.show { display:block; }
+
+        /* 메인 표시 */
+        .display-area { flex:1; overflow:hidden; position:relative; }
+        .lang-panel { display:none; height:100%; flex-direction:column; overflow:hidden; }
+        .lang-panel.active { display:flex; }
+
+        .current-block {
+            padding: 18px 18px 12px; flex-shrink:0;
+            border-bottom: 1px solid #1e293b;
+            background: #0c1526;
+        }
+        .current-label { font-size:0.68rem; color:#475569; font-weight:700; text-transform:uppercase; letter-spacing:.06em; margin-bottom:8px; }
+        .current-text { font-size:1.45rem; font-weight:600; color:#e2e8f0; line-height:1.5; min-height:2.2rem; word-break:break-word; }
+        .current-text.interim { color:#64748b; font-style:italic; }
+        .current-time { font-size:0.68rem; color:#334155; margin-top:5px; font-family:monospace; }
+
+        .history-list { flex:1; padding:12px 16px; display:flex; flex-direction:column; gap:8px; overflow-y:auto; }
+        .history-list::-webkit-scrollbar { width:3px; }
+        .history-list::-webkit-scrollbar-thumb { background:#1e293b; }
+
+        .history-item { padding:10px 12px; border-radius:10px; background:#1e293b; border-left:3px solid #334155; }
+        .history-item .h-time { font-size:0.66rem; color:#475569; font-family:monospace; margin-bottom:3px; }
+        .history-item .h-text { font-size:0.95rem; color:#94a3b8; line-height:1.5; word-break:break-word; }
+
+        .empty-msg { padding:48px 24px; text-align:center; color:#1e3a5f; font-size:0.9rem; line-height:2; }
+        .empty-msg .icon { font-size:2.5rem; display:block; margin-bottom:12px; opacity:.4; }
+
+        /* 하단 컨트롤 */
+        .bottom-ctrl {
+            background: #1e293b; border-top:1px solid #334155;
+            padding: 10px 16px 14px; flex-shrink:0;
+        }
+        .input-lang-row { display:flex; gap:5px; margin-bottom:10px; }
+        .input-lang-btn {
+            flex:1; padding:7px 2px; border-radius:8px;
+            border:1px solid #334155; background:#0f172a;
+            color:#475569; font-size:0.76rem; font-weight:600;
+            cursor:pointer; text-align:center; transition:all 0.2s;
+        }
+        .input-lang-btn.sel-auto { border-color:#a78bfa; background:#2e1065; color:#c4b5fd; }
+        .input-lang-btn.sel-ko   { border-color:#3b82f6; background:#1e3a8a; color:#fff; }
+        .input-lang-btn.sel-en   { border-color:#22c55e; background:#14532d; color:#fff; }
+        .input-lang-btn.sel-ja   { border-color:#f97316; background:#7c2d12; color:#fff; }
+
+        #main-btn {
+            width:100%; padding:15px; border-radius:14px; border:none;
+            font-size:1.05rem; font-weight:700; cursor:pointer;
+            display:flex; align-items:center; justify-content:center; gap:8px;
+            background:#22c55e; color:#fff;
+            box-shadow:0 4px 20px rgba(34,197,94,.3);
+            transition:all 0.2s; -webkit-user-select:none; user-select:none;
+        }
+        #main-btn.stop { background:#ef4444; box-shadow:0 4px 20px rgba(239,68,68,.3); }
+        #main-btn:active { transform:scale(0.97); }
+
+        .bottom-info {
+            display:flex; justify-content:space-between; align-items:center;
+            margin-top:7px; padding:0 2px;
+        }
+        .det-info { font-size:0.71rem; color:#475569; }
+        .det-info span { color:#60a5fa; font-weight:600; }
+        .save-btn {
+            font-size:0.71rem; color:#4ade80; background:none; border:none;
+            cursor:pointer; display:none; padding:2px 6px;
+            border:1px solid #14532d; border-radius:6px;
+        }
+        .save-btn.visible { display:block; }
+    </style>
+</head>
+<body>
+
+<div class="topbar">
+    <div class="topbar-title">🌐 <span>회의 통역기</span></div>
+    <div class="status-pill" id="status-pill">
+        <div class="dot"></div>
+        <span id="status-text">대기 중</span>
+    </div>
+</div>
+
+<div class="lang-tabs">
+    <div class="lang-tab active" id="tab-ko" onclick="switchTab('ko')"><span class="flag">🇰🇷</span>한국어</div>
+    <div class="lang-tab"        id="tab-en" onclick="switchTab('en')"><span class="flag">🇺🇸</span>English</div>
+    <div class="lang-tab"        id="tab-ja" onclick="switchTab('ja')"><span class="flag">🇯🇵</span>日本語</div>
+</div>
+
+<div class="error-bar" id="error-bar"></div>
+
+<div class="display-area">
+    <div class="lang-panel active" id="panel-ko">
+        <div class="current-block">
+            <div class="current-label">현재 발화</div>
+            <div class="current-text" id="cur-ko">—</div>
+            <div class="current-time" id="cur-ko-time"></div>
+        </div>
+        <div class="history-list" id="hist-ko">
+            <div class="empty-msg"><span class="icon">🎤</span>통역 시작 버튼을 누르면<br>여기에 번역이 표시됩니다</div>
+        </div>
+    </div>
+    <div class="lang-panel" id="panel-en">
+        <div class="current-block">
+            <div class="current-label">Current</div>
+            <div class="current-text" id="cur-en">—</div>
+            <div class="current-time" id="cur-en-time"></div>
+        </div>
+        <div class="history-list" id="hist-en">
+            <div class="empty-msg"><span class="icon">🎤</span>Press Start to begin<br>live interpretation</div>
+        </div>
+    </div>
+    <div class="lang-panel" id="panel-ja">
+        <div class="current-block">
+            <div class="current-label">現在の発話</div>
+            <div class="current-text" id="cur-ja">—</div>
+            <div class="current-time" id="cur-ja-time"></div>
+        </div>
+        <div class="history-list" id="hist-ja">
+            <div class="empty-msg"><span class="icon">🎤</span>開始ボタンを押すと<br>翻訳がここに表示されます</div>
+        </div>
+    </div>
+</div>
+
+<div class="bottom-ctrl">
+    <div class="input-lang-row">
+        <button class="input-lang-btn sel-auto" id="ibtn-auto" onclick="setLang('auto')">🔁 자동</button>
+        <button class="input-lang-btn"          id="ibtn-ko"   onclick="setLang('ko')">🇰🇷 한국어</button>
+        <button class="input-lang-btn"          id="ibtn-en"   onclick="setLang('en')">🇺🇸 영어</button>
+        <button class="input-lang-btn"          id="ibtn-ja"   onclick="setLang('ja')">🇯🇵 日本語</button>
+    </div>
+    <button id="main-btn" onclick="toggleListening()">🎤 통역 시작</button>
+    <div class="bottom-info">
+        <div class="det-info" id="det-info">인식 언어: <span>—</span></div>
+        <button class="save-btn" id="save-btn" onclick="downloadTranscript()">💾 기록 저장</button>
+    </div>
+</div>
+
+<script>
+const LANG_CODES = { ko:'ko-KR', en:'en-US', ja:'ja-JP' };
+const LANG_NAMES = { ko:'한국어', en:'English', ja:'日本語' };
+const MAX_HIST   = 50;
+
+let isListening    = false;
+let langMode       = 'auto';
+let activeTab      = 'ko';
+let recognition    = null;
+let autoSwitchLang = 'ko';
+let noResultTimer  = null;
+const NO_RESULT_MS = 3000;
+
+let histories      = { ko:[], en:[], ja:[] };
+let transcriptLog  = [];
+let meetingStart   = null;
+
+// ── 탭 전환 ──────────────────────────────────────────────────
+function switchTab(lang) {
+    activeTab = lang;
+    ['ko','en','ja'].forEach(l => {
+        document.getElementById('tab-'+l).classList.toggle('active', l===lang);
+        document.getElementById('panel-'+l).classList.toggle('active', l===lang);
+    });
+}
+
+// ── 입력 언어 ─────────────────────────────────────────────────
+function setLang(mode) {
+    langMode = mode;
+    ['auto','ko','en','ja'].forEach(m => {
+        document.getElementById('ibtn-'+m).className =
+            'input-lang-btn' + (m===mode ? ' sel-'+mode : '');
+    });
+    if (isListening) { stopListening(); setTimeout(startListening, 300); }
+}
+
+// ── 유틸 ─────────────────────────────────────────────────────
+function p2(v) { return String(v).padStart(2,'0'); }
+function getTimeStr() {
+    const n = new Date();
+    return `${p2(n.getHours())}:${p2(n.getMinutes())}:${p2(n.getSeconds())}`;
+}
+function getDateStr() {
+    const n = new Date();
+    return `${n.getFullYear()}${p2(n.getMonth()+1)}${p2(n.getDate())}_${p2(n.getHours())}${p2(n.getMinutes())}`;
+}
+
+// ── UI ───────────────────────────────────────────────────────
+function setCurrent(lang, text, isInterim) {
+    const el = document.getElementById('cur-'+lang);
+    el.textContent = text || '—';
+    el.className   = 'current-text' + (isInterim ? ' interim' : '');
+    document.getElementById('cur-'+lang+'-time').textContent =
+        isInterim ? '인식 중...' : (text && text !== '—' ? getTimeStr() : '');
+}
+
+function addHistory(lang, text, time) {
+    if (!text || text === '—') return;
+    histories[lang].unshift({ text, time });
+    if (histories[lang].length > MAX_HIST) histories[lang].pop();
+
+    const el = document.getElementById('hist-'+lang);
+    // 첫 항목이면 빈 메시지 제거
+    const empty = el.querySelector('.empty-msg');
+    if (empty) empty.remove();
+
+    const div = document.createElement('div');
+    div.className = 'history-item';
+    div.innerHTML = `<div class="h-time">${time}</div><div class="h-text">${escHtml(text)}</div>`;
+    el.insertBefore(div, el.firstChild);
+}
+
+function escHtml(s) {
+    return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+}
+
+function setStatus(on) {
+    document.getElementById('status-pill').classList.toggle('on', on);
+    document.getElementById('status-text').textContent = on ? '🎤 인식 중' : '대기 중';
+    document.getElementById('save-btn').classList.toggle('visible', on || transcriptLog.length > 0);
+}
+
+function setDetected(lang) {
+    document.getElementById('det-info').innerHTML =
+        `인식 언어: <span>${lang ? LANG_NAMES[lang] : '—'}</span>`;
+}
+
+function showError(msg) {
+    const b = document.getElementById('error-bar');
+    b.textContent = msg; b.className = 'error-bar show';
+}
+function hideError() { document.getElementById('error-bar').className = 'error-bar'; }
+
+// ── 언어 감지 ─────────────────────────────────────────────────
+function detectLang(text) {
+    const clean = text.replace(/\s/g,'');
+    if (!clean) return 'en';
+    const ko = (clean.match(/[가-힣]/g)||[]).length;
+    const ja = (clean.match(/[\u3040-\u30ff\u4e00-\u9fff]/g)||[]).length;
+    const t  = clean.length;
+    if (ko/t > 0.25) return 'ko';
+    if (ja/t > 0.25) return 'ja';
+    return 'en';
+}
+
+// ── 번역 ─────────────────────────────────────────────────────
+async function translate(text, from, to) {
+    if (!text.trim()) return '';
+    try {
+        const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=${from}&tl=${to}&dt=t&q=${encodeURIComponent(text)}`;
+        const d   = await (await fetch(url)).json();
+        return d[0].map(x => x&&x[0]?x[0]:'').join('');
+    } catch {
+        try {
+            const url2 = `https://api.mymemory.translated.net/get?q=${encodeURIComponent(text)}&langpair=${from}|${to}`;
+            const d2   = await (await fetch(url2)).json();
+            return d2.responseData.translatedText || '';
+        } catch { return '[번역 실패]'; }
+    }
+}
+
+// ── 발화 처리 ─────────────────────────────────────────────────
+async function processUtterance(text, fromLang) {
+    if (!text.trim()) return;
+    const time    = getTimeStr();
+    const targets = ['ko','en','ja'].filter(l => l !== fromLang);
+
+    setCurrent(fromLang, text, false);
+    addHistory(fromLang, text, time);
+    setDetected(fromLang);
+    targets.forEach(to => setCurrent(to, '번역 중...', true));
+
+    const results = await Promise.all(targets.map(to => translate(text, fromLang, to)));
+
+    const entry = { time, lang: fromLang, [fromLang]: text };
+    targets.forEach((to, i) => {
+        const t = results[i] || '';
+        setCurrent(to, t || '—', false);
+        addHistory(to, t, time);
+        entry[to] = t;
+    });
+    transcriptLog.push(entry);
+    document.getElementById('save-btn').classList.add('visible');
+}
+
+// ── 기록 다운로드 (서버 없이 로컬 저장) ───────────────────────
+function downloadTranscript() {
+    if (transcriptLog.length === 0) return;
+    const header = `회의 통역 기록\n시작: ${meetingStart}\n저장: ${new Date().toLocaleString('ko-KR')}\n${'─'.repeat(50)}\n\n`;
+    const body   = transcriptLog.map(e => [
+        `[${e.time}] 🇰🇷  ${e.ko || ''}`,
+        `[${e.time}] 🇺🇸  ${e.en || ''}`,
+        `[${e.time}] 🇯🇵  ${e.ja || ''}`,
+        ''
+    ].join('\n')).join('\n');
+
+    const blob = new Blob(['\uFEFF' + header + body], { type: 'text/plain;charset=utf-8' });
+    const url  = URL.createObjectURL(blob);
+    const a    = document.createElement('a');
+    a.href     = url;
+    a.download = `회의록_${getDateStr()}.txt`;
+    a.click();
+    URL.revokeObjectURL(url);
+}
+
+// ── 자동 언어 전환 타이머 ─────────────────────────────────────
+function resetNoResultTimer(lang) {
+    clearTimeout(noResultTimer);
+    if (langMode !== 'auto') return;
+    noResultTimer = setTimeout(() => {
+        if (!isListening) return;
+        const next = lang === 'ko' ? 'en' : 'ko';
+        autoSwitchLang = next;
+        restartWith(next);
+    }, NO_RESULT_MS);
+}
+
+// ── 인식기 ───────────────────────────────────────────────────
+function buildRecog(lang) {
+    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+    const r  = new SR();
+    r.lang           = LANG_CODES[lang];
+    r.continuous     = true;
+    r.interimResults = true;
+
+    r.onresult = event => {
+        for (let i = event.resultIndex; i < event.results.length; i++) {
+            const res  = event.results[i];
+            const text = res[0].transcript.trim();
+            if (!text) continue;
+            if (!res.isFinal) {
+                const det = langMode === 'auto' ? detectLang(text) : langMode;
+                setCurrent(det, text, true);
+                if (langMode === 'auto' && text.length > 4 && det !== lang) {
+                    clearTimeout(noResultTimer);
+                    autoSwitchLang = det;
+                    try { r.abort(); } catch(e) {}
+                }
+            } else {
+                clearTimeout(noResultTimer);
+                let detected;
+                if (langMode !== 'auto')  detected = langMode;
+                else if (lang === 'en')   detected = 'en';
+                else                      detected = detectLang(text);
+                processUtterance(text, detected);
+                if (langMode === 'auto') {
+                    autoSwitchLang = detected;
+                    resetNoResultTimer(detected);
+                }
+            }
+        }
+    };
+
+    r.onerror = event => {
+        if (event.error === 'not-allowed') { showError('⚠️ 마이크 접근 차단 → 브라우저 설정에서 마이크 허용 후 새로고침'); stopListening(); }
+        // aborted, no-speech는 무시 (onend에서 재시작)
+    };
+
+    r.onend = () => {
+        if (!isListening) return;
+        const next = langMode === 'auto' ? autoSwitchLang : langMode;
+        setTimeout(() => restartWith(next), 80);
+    };
+
+    return r;
+}
+
+function restartWith(lang) {
+    if (!isListening) return;
+    try { if (recognition) recognition.abort(); } catch(e) {}
+    recognition = buildRecog(lang);
+    try { recognition.start(); } catch(e) {}
+}
+
+// ── 시작 / 종료 ───────────────────────────────────────────────
+async function startListening() {
+    if (!(window.SpeechRecognition || window.webkitSpeechRecognition)) {
+        showError('Chrome 또는 Safari(iOS 14.5+)에서 실행해주세요.'); return;
+    }
+    meetingStart    = new Date().toLocaleString('ko-KR');
+    isListening     = true;
+    autoSwitchLang  = 'ko';
+
+    const startLang = langMode === 'auto' ? 'ko' : langMode;
+    recognition = buildRecog(startLang);
+    try {
+        recognition.start();
+        if (langMode === 'auto') resetNoResultTimer(startLang);
+    } catch(e) {
+        showError('마이크 오류: ' + e.message);
+        isListening = false; return;
+    }
+
+    document.getElementById('main-btn').textContent = '⏹ 종료 및 저장';
+    document.getElementById('main-btn').classList.add('stop');
+    setStatus(true);
+    hideError();
+}
+
+function stopListening() {
+    isListening = false;
+    clearTimeout(noResultTimer);
+    try { if (recognition) recognition.stop(); } catch(e) {}
+    recognition = null;
+
+    document.getElementById('main-btn').textContent = '🎤 통역 시작';
+    document.getElementById('main-btn').classList.remove('stop');
+    setStatus(false);
+    ['ko','en','ja'].forEach(l => setCurrent(l, '—', false));
+
+    // 자동 다운로드
+    if (transcriptLog.length > 0) downloadTranscript();
+}
+
+function toggleListening() {
+    if (isListening) stopListening();
+    else startListening();
+}
+
+// ── PWA 서비스워커 ────────────────────────────────────────────
+if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.register('./mobile-sw.js').catch(() => {});
+}
+</script>
+</body>
+</html>
