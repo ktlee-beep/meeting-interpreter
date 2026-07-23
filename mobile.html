@@ -38,10 +38,19 @@
         .status-pill.on .dot { background:#22c55e; animation: pulse 1.5s infinite; }
         @keyframes pulse { 0%,100%{box-shadow:0 0 0 0 rgba(34,197,94,.5)} 50%{box-shadow:0 0 0 5px rgba(34,197,94,0)} }
 
+        /* 역할 레이블 */
+        .role-label {
+            background:#1e293b; padding:5px 16px 3px;
+            font-size:0.62rem; font-weight:700; color:#334155;
+            text-transform:uppercase; letter-spacing:.08em; flex-shrink:0;
+        }
+        .role-label.top { border-bottom:none; }
+        .role-label.bottom { border-top:1px solid #334155; }
+
         /* 언어 탭 */
         .lang-tabs { display:flex; background:#1e293b; border-bottom:1px solid #334155; flex-shrink:0; }
         .lang-tab {
-            flex:1; padding:10px 4px; text-align:center;
+            flex:1; padding:8px 4px; text-align:center;
             font-size:0.82rem; font-weight:600; color:#475569;
             cursor:pointer; border-bottom:3px solid transparent; transition:all 0.2s;
         }
@@ -62,7 +71,10 @@
             border-bottom: 1px solid #1e293b;
             background: #0c1526;
         }
-        .current-label { font-size:0.68rem; color:#475569; font-weight:700; text-transform:uppercase; letter-spacing:.06em; margin-bottom:8px; }
+        .current-label { font-size:0.68rem; color:#475569; font-weight:700; text-transform:uppercase; letter-spacing:.06em; margin-bottom:8px; transition:color 0.3s; }
+        .current-label.is-original { color:#4ade80; }
+        .history-item.is-original { border-left-color:#1d4ed8; background:#0d1b33; }
+        .history-item.is-original .h-text { color:#93c5fd; }
         .current-text { font-size:1.45rem; font-weight:600; color:#e2e8f0; line-height:1.5; min-height:2.2rem; word-break:break-word; }
         .current-text.interim { color:#64748b; font-style:italic; }
         .current-time { font-size:0.68rem; color:#334155; margin-top:5px; font-family:monospace; }
@@ -130,6 +142,7 @@
     </div>
 </div>
 
+<div class="role-label top">📖 번역 출력 언어 선택</div>
 <div class="lang-tabs">
     <div class="lang-tab active" id="tab-ko" onclick="switchTab('ko')"><span class="flag">🇰🇷</span>한국어</div>
     <div class="lang-tab"        id="tab-en" onclick="switchTab('en')"><span class="flag">🇺🇸</span>English</div>
@@ -141,7 +154,7 @@
 <div class="display-area">
     <div class="lang-panel active" id="panel-ko">
         <div class="current-block">
-            <div class="current-label">현재 발화</div>
+            <div class="current-label" id="label-ko">번역 → 한국어</div>
             <div class="current-text" id="cur-ko">—</div>
             <div class="current-time" id="cur-ko-time"></div>
         </div>
@@ -151,7 +164,7 @@
     </div>
     <div class="lang-panel" id="panel-en">
         <div class="current-block">
-            <div class="current-label">Current</div>
+            <div class="current-label" id="label-en">번역 → English</div>
             <div class="current-text" id="cur-en">—</div>
             <div class="current-time" id="cur-en-time"></div>
         </div>
@@ -161,7 +174,7 @@
     </div>
     <div class="lang-panel" id="panel-ja">
         <div class="current-block">
-            <div class="current-label">現在の発話</div>
+            <div class="current-label" id="label-ja">번역 → 日本語</div>
             <div class="current-text" id="cur-ja">—</div>
             <div class="current-time" id="cur-ja-time"></div>
         </div>
@@ -172,6 +185,7 @@
 </div>
 
 <div class="bottom-ctrl">
+    <div class="role-label bottom">🎤 말하는 언어 설정</div>
     <div class="input-lang-row">
         <button class="input-lang-btn sel-auto" id="ibtn-auto" onclick="setLang('auto')">🔁 자동</button>
         <button class="input-lang-btn"          id="ibtn-ko"   onclick="setLang('ko')">🇰🇷 한국어</button>
@@ -188,7 +202,7 @@
 <script>
 const LANG_CODES = { ko:'ko-KR', en:'en-US', ja:'ja-JP' };
 const LANG_NAMES = { ko:'한국어', en:'English', ja:'日本語' };
-const MAX_HIST   = 50;
+const MAX_HIST   = 500;
 
 let isListening    = false;
 let langMode       = 'auto';
@@ -201,6 +215,119 @@ const NO_RESULT_MS = 3000;
 let histories      = { ko:[], en:[], ja:[] };
 let transcriptLog  = [];
 let meetingStart   = null;
+let currentFromLang = null;
+
+const LABEL_TRANSLATE = { ko:'번역 → 한국어', en:'번역 → English', ja:'번역 → 日本語' };
+const LABEL_ORIGINAL  = { ko:'🎤 원문 (인식됨)', en:'🎤 Original', ja:'🎤 原文 (認識中)' };
+
+// ── Whisper 교차검증 ──────────────────────────────────────────
+let verifyChunks      = [];
+let verifyTimer       = null;
+let recentSpeechTexts = [];
+let verifyQueue       = [];
+let isVerifying       = false;
+let audioStream       = null;
+let audioRecorder     = null;
+const VERIFY_MS       = 5000;
+const MAX_QUEUE       = 4;
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+function encodeWav(pcm, sr) {
+    const buf  = new ArrayBuffer(44 + pcm.length * 2);
+    const view = new DataView(buf);
+    const ws   = (off, s) => [...s].forEach((c,i) => view.setUint8(off+i, c.charCodeAt(0)));
+    ws(0,'RIFF'); view.setUint32(4, 36+pcm.length*2, true);
+    ws(8,'WAVE'); ws(12,'fmt ');
+    view.setUint32(16,16,true); view.setUint16(20,1,true); view.setUint16(22,1,true);
+    view.setUint32(24,sr,true); view.setUint32(28,sr*2,true);
+    view.setUint16(32,2,true);  view.setUint16(34,16,true);
+    ws(36,'data'); view.setUint32(40,pcm.length*2,true);
+    let off=44;
+    for(const s of pcm){ view.setInt16(off, Math.max(-1,Math.min(1,s))*0x7FFF, true); off+=2; }
+    return buf;
+}
+
+async function chunksToWav(chunks) {
+    if (!chunks.length) return null;
+    try {
+        const blob = new Blob(chunks, { type: 'audio/webm' });
+        const ab   = await blob.arrayBuffer();
+        const ctx  = new (window.AudioContext||window.webkitAudioContext)({ sampleRate: 16000 });
+        const decoded = await ctx.decodeAudioData(ab);
+        const pcm  = decoded.getChannelData(0);
+        ctx.close();
+        return encodeWav(pcm, 16000);
+    } catch(e) { return null; }
+}
+
+async function sendVerify(wavBuf, speechTexts, attempt = 0) {
+    const MAX_ATTEMPTS = 3;
+    const bytes = new Uint8Array(wavBuf);
+    let bin = '';
+    for (let i = 0; i < bytes.length; i += 8192)
+        bin += String.fromCharCode(...bytes.subarray(i, i+8192));
+    try {
+        const res = await fetch('/verify', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ audio: btoa(bin), speechTexts, lang: langMode === 'auto' ? null : langMode })
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const data = await res.json();
+        if (data.busy) {
+            if (attempt < MAX_ATTEMPTS) { await sleep(2000); return sendVerify(wavBuf, speechTexts, attempt+1); }
+            return null;
+        }
+        return data;
+    } catch(e) {
+        if (attempt < MAX_ATTEMPTS) { await sleep(1000*(attempt+1)); return sendVerify(wavBuf, speechTexts, attempt+1); }
+        return null;
+    }
+}
+
+async function processQueue() {
+    if (isVerifying || verifyQueue.length === 0) return;
+    isVerifying = true;
+    const { wavBuf, speechTexts } = verifyQueue.shift();
+    try {
+        const data = await sendVerify(wavBuf, speechTexts);
+        if (data?.ok && data.status === 'supplement' && data.text) {
+            processUtterance(data.text, data.lang, true);
+        }
+    } finally {
+        isVerifying = false;
+        if (verifyQueue.length > 0) processQueue();
+    }
+}
+
+async function runVerify() {
+    if (!isListening || verifyChunks.length === 0) return;
+    const chunks      = verifyChunks.splice(0);
+    const speechTexts = recentSpeechTexts.splice(0);
+    const wavBuf      = await chunksToWav(chunks);
+    if (!wavBuf) return;
+    if (verifyQueue.length >= MAX_QUEUE) verifyQueue.shift();
+    verifyQueue.push({ wavBuf, speechTexts });
+    processQueue();
+}
+
+async function startAudioVerify() {
+    try {
+        audioStream   = await navigator.mediaDevices.getUserMedia({ audio: true });
+        audioRecorder = new MediaRecorder(audioStream);
+        audioRecorder.ondataavailable = e => { if (e.data?.size > 0) verifyChunks.push(e.data); };
+        audioRecorder.start(1000);
+        verifyQueue = []; isVerifying = false;
+        verifyTimer = setInterval(runVerify, VERIFY_MS);
+    } catch(e) {}
+}
+
+function stopAudioVerify() {
+    clearInterval(verifyTimer);
+    verifyChunks = []; recentSpeechTexts = []; verifyQueue = []; isVerifying = false;
+    if (audioRecorder?.state !== 'inactive') audioRecorder?.stop();
+    if (audioStream) { audioStream.getTracks().forEach(t=>t.stop()); audioStream = null; }
+}
 
 // ── 탭 전환 ──────────────────────────────────────────────────
 function switchTab(lang) {
@@ -233,28 +360,41 @@ function getDateStr() {
 }
 
 // ── UI ───────────────────────────────────────────────────────
-function setCurrent(lang, text, isInterim) {
+function setCurrent(lang, text, isInterim, isVerify = false) {
     const el = document.getElementById('cur-'+lang);
-    el.textContent = text || '—';
+    el.textContent = (isVerify ? '🔍 ' : '') + (text || '—');
     el.className   = 'current-text' + (isInterim ? ' interim' : '');
     document.getElementById('cur-'+lang+'-time').textContent =
-        isInterim ? '인식 중...' : (text && text !== '—' ? getTimeStr() : '');
+        isInterim ? '인식 중...' : (text && text !== '—' ? (isVerify ? '[Whisper 보완] ' : '') + getTimeStr() : '');
 }
 
-function addHistory(lang, text, time) {
+function addHistory(lang, text, time, isOriginal) {
     if (!text || text === '—') return;
-    histories[lang].unshift({ text, time });
+    histories[lang].unshift({ text, time, isOriginal });
     if (histories[lang].length > MAX_HIST) histories[lang].pop();
 
     const el = document.getElementById('hist-'+lang);
-    // 첫 항목이면 빈 메시지 제거
     const empty = el.querySelector('.empty-msg');
     if (empty) empty.remove();
 
     const div = document.createElement('div');
-    div.className = 'history-item';
+    div.className = 'history-item' + (isOriginal ? ' is-original' : '');
     div.innerHTML = `<div class="h-time">${time}</div><div class="h-text">${escHtml(text)}</div>`;
     el.insertBefore(div, el.firstChild);
+}
+
+function updatePanelLabels(fromLang) {
+    currentFromLang = fromLang;
+    ['ko','en','ja'].forEach(l => {
+        const label = document.getElementById('label-'+l);
+        if (l === fromLang) {
+            label.textContent = LABEL_ORIGINAL[l];
+            label.classList.add('is-original');
+        } else {
+            label.textContent = LABEL_TRANSLATE[l];
+            label.classList.remove('is-original');
+        }
+    });
 }
 
 function escHtml(s) {
@@ -290,31 +430,43 @@ function detectLang(text) {
     return 'en';
 }
 
-// ── 번역 ─────────────────────────────────────────────────────
+// ── 번역 (Google Translate + MyMemory 동시 경쟁) ────────────
 async function translate(text, from, to) {
     if (!text.trim()) return '';
-    try {
-        const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=${from}&tl=${to}&dt=t&q=${encodeURIComponent(text)}`;
-        const d   = await (await fetch(url)).json();
-        return d[0].map(x => x&&x[0]?x[0]:'').join('');
-    } catch {
-        try {
-            const url2 = `https://api.mymemory.translated.net/get?q=${encodeURIComponent(text)}&langpair=${from}|${to}`;
-            const d2   = await (await fetch(url2)).json();
-            return d2.responseData.translatedText || '';
-        } catch { return '[번역 실패]'; }
-    }
+    const q = encodeURIComponent(text);
+
+    const gtx = fetch(
+        `https://translate.googleapis.com/translate_a/single?client=gtx&sl=${from}&tl=${to}&dt=t&q=${q}`
+    ).then(r => r.json()).then(d => {
+        const t = d[0].map(x => x&&x[0]?x[0]:'').join('');
+        if (!t) throw new Error('empty');
+        return t;
+    });
+    const mymemory = fetch(
+        `https://api.mymemory.translated.net/get?q=${q}&langpair=${from}|${to}`
+    ).then(r => r.json()).then(d => {
+        const t = d.responseData?.translatedText;
+        if (!t || t.startsWith('MYMEMORY WARNING')) throw new Error('no result');
+        return t;
+    });
+    const timeout = new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), 6000));
+    return Promise.race([Promise.any([gtx, mymemory]), timeout]).catch(() => '[번역 실패]');
 }
 
 // ── 발화 처리 ─────────────────────────────────────────────────
-async function processUtterance(text, fromLang) {
+async function processUtterance(text, fromLang, isVerify = false) {
     if (!text.trim()) return;
     const time    = getTimeStr();
     const targets = ['ko','en','ja'].filter(l => l !== fromLang);
 
-    setCurrent(fromLang, text, false);
-    addHistory(fromLang, text, time);
-    setDetected(fromLang);
+    if (!isVerify) {
+        recentSpeechTexts.push(text);
+        setDetected(fromLang);
+        updatePanelLabels(fromLang);
+    }
+
+    setCurrent(fromLang, text, false, isVerify);
+    addHistory(fromLang, text, time, !isVerify);
     targets.forEach(to => setCurrent(to, '번역 중...', true));
 
     const results = await Promise.all(targets.map(to => translate(text, fromLang, to)));
@@ -323,7 +475,7 @@ async function processUtterance(text, fromLang) {
     targets.forEach((to, i) => {
         const t = results[i] || '';
         setCurrent(to, t || '—', false);
-        addHistory(to, t, time);
+        addHistory(to, t, time, false);
         entry[to] = t;
     });
     transcriptLog.push(entry);
@@ -442,11 +594,13 @@ async function startListening() {
     document.getElementById('main-btn').classList.add('stop');
     setStatus(true);
     hideError();
+    startAudioVerify();
 }
 
 function stopListening() {
     isListening = false;
     clearTimeout(noResultTimer);
+    stopAudioVerify();
     try { if (recognition) recognition.stop(); } catch(e) {}
     recognition = null;
 
@@ -464,8 +618,7 @@ function toggleListening() {
     else startListening();
 }
 
-// ── PWA 서비스워커 ────────────────────────────────────────────
-if ('serviceWorker' in navigator) {
+if ('serviceWorker' in navigator && location.protocol === 'https:') {
     navigator.serviceWorker.register('./mobile-sw.js').catch(() => {});
 }
 </script>

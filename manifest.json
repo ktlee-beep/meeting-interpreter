@@ -1,0 +1,18 @@
+{
+  "name": "실시간 회의 통역기",
+  "short_name": "회의통역기",
+  "description": "한국어·영어·일본어 실시간 AI 통역",
+  "start_url": "./interpreter.html",
+  "display": "standalone",
+  "orientation": "landscape",
+  "background_color": "#0f172a",
+  "theme_color": "#1e293b",
+  "lang": "ko",
+  "icons": [
+    {
+      "src": "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 192 192'><rect width='192' height='192' rx='24' fill='%231e293b'/><text y='130' x='20' font-size='130'>🌐</text></svg>",
+      "sizes": "192x192",
+      "type": "image/svg+xml"
+    }
+  ]
+}
